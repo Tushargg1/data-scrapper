@@ -4,7 +4,7 @@ import {
   Loader2, RefreshCw, Zap, StopCircle, CheckCircle2, XCircle,
   Copy, Check, Trash2
 } from "lucide-react";
-import { getBusinesses, getExportCsvUrl, getStates, getPincodes,
+import { getBusinesses, downloadExportCsv, getStates, getPincodes,
          startPhoneEnrichment, getEnrichmentStatus, stopEnrichment,
          clearProfileData, updateLeadStatus } from "../api";
 
@@ -382,13 +382,14 @@ export default function DataTab({ activeProfile, onDataChanged }) {
 
 
 
-  const exportUrl = activeProfile 
-    ? getExportCsvUrl(activeProfile.slug, activeProfile.api_key, selectedState, selectedPincode)
-    : "#";
-
-  const exportUnsentUrl = activeProfile
-    ? getExportCsvUrl(activeProfile.slug, activeProfile.api_key, selectedState, selectedPincode, undefined, 0)
-    : "#";
+  const handleExportCsv = async (isSent = null) => {
+    if (!activeProfile) return;
+    try {
+      await downloadExportCsv(activeProfile.slug, activeProfile.api_key, selectedState, selectedPincode, undefined, isSent);
+    } catch (err) {
+      alert("Export failed: " + err.message);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -437,25 +438,23 @@ export default function DataTab({ activeProfile, onDataChanged }) {
           )}
 
           {/* Export Unsent Only CSV */}
-          <a
-            href={exportUnsentUrl}
-            target="_blank"
-            rel="noreferrer"
+          <button
+            type="button"
+            onClick={() => handleExportCsv(0)}
             title="Download CSV containing only unsent leads"
             className="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg shadow-amber-500/20 transition flex items-center gap-2"
           >
             <Download className="w-4 h-4" /> Export Unsent Leads CSV
-          </a>
+          </button>
 
           {/* Complete CSV */}
-          <a
-            href={exportUrl}
-            target="_blank"
-            rel="noreferrer"
+          <button
+            type="button"
+            onClick={() => handleExportCsv(null)}
             className="bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg shadow-emerald-500/20 transition flex items-center gap-2"
           >
             <Download className="w-4 h-4" /> Download Complete CSV
-          </a>
+          </button>
         </div>
       </div>
 

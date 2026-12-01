@@ -302,6 +302,36 @@ export function getExportCsvUrl(slug, apiKey, state, pincode, niche, isSent = nu
   return `${base}/api/profiles/${slug}/export/csv?${query.toString()}`;
 }
 
+export async function downloadExportCsv(slug, apiKey, state, pincode, niche, isSent = null) {
+  const url = getExportCsvUrl(slug, apiKey, state, pincode, niche, isSent);
+  const token = localStorage.getItem("admin_auth_token");
+  const headers = {
+    ...(token ? { "Authorization": `Bearer ${token}` } : {}),
+    ...(apiKey ? { "X-API-Key": apiKey } : {})
+  };
+  const res = await fetch(url, { headers });
+  if (!res.ok) {
+    let errDetail = `HTTP ${res.status}`;
+    try {
+      const errJson = await res.json();
+      errDetail = errJson.detail || errJson.error || errDetail;
+    } catch {}
+    throw new Error(errDetail);
+  }
+  const blob = await res.blob();
+  const prefix = isSent === 0 ? "unsent_" : "";
+  const targetPart = pincode || niche || "all";
+  const filename = `${prefix}${slug}_${state || "all"}_${targetPart}.csv`.replace(/\s+/g, "_");
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(objectUrl);
+}
+
 // ── Admin Authentication ───────────────────────────────────────────────────
 export async function loginUser(email, password) {
   return request("/api/auth/login", {

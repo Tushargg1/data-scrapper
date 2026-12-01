@@ -362,12 +362,11 @@ def delete_profile_endpoint(slug: str):
 
 
 @app.delete("/api/profiles/{slug}/data", tags=["Profile Data"], dependencies=[Depends(require_delete_password)])
-def clear_profile_data_endpoint(slug: str, x_api_key: str = Header(..., alias="X-API-Key")):
+def clear_profile_data_endpoint(slug: str, profile: dict = Depends(require_profile_key)):
     """
     Clear all scraped businesses and jobs for a profile so you can start fresh.
-    Requires profile API key AND data deletion password 'Tushar@123delete'.
+    Requires profile API key or admin auth AND data deletion password.
     """
-    profile = require_profile_key(slug, x_api_key)
     clear_all_data(profile["id"])
     return {"success": True, "message": f"All data for profile '{slug}' cleared successfully."}
 
@@ -379,9 +378,8 @@ def clear_profile_data_endpoint(slug: str, x_api_key: str = Header(..., alias="X
 # ════════════════════════════════════════════════════════════════════════════
 
 @app.get("/api/profiles/{slug}/stats", tags=["Profile Data"])
-def profile_stats(slug: str, x_api_key: str = Header(..., alias="X-API-Key")):
+def profile_stats(slug: str, profile: dict = Depends(require_profile_key)):
     """Stats for a specific profile."""
-    profile = require_profile_key(slug, x_api_key)
     return {**get_stats(profile_id=profile["id"]), "profile": profile["name"]}
 
 
@@ -397,14 +395,13 @@ def profile_businesses(
     is_sent: Optional[int] = Query(None),
     page: int = Query(1, ge=1),
     limit: int = Query(100, ge=1, le=1000),
-    x_api_key: str = Header(..., alias="X-API-Key"),
+    profile: dict = Depends(require_profile_key),
 ):
     """
     Get businesses for this profile with optional filters.
 
     Example: /api/profiles/beauty-saloon/businesses?state=Delhi&has_phone=true
     """
-    profile = require_profile_key(slug, x_api_key)
     df = get_businesses(
         profile_id=profile["id"],
         state=state, pincode=pincode, niche=niche,
@@ -432,9 +429,8 @@ def profile_businesses(
 
 @app.get("/api/profiles/{slug}/businesses/{business_id}", tags=["Profile Data"])
 def profile_get_business(slug: str, business_id: int,
-                         x_api_key: str = Header(..., alias="X-API-Key")):
+                         profile: dict = Depends(require_profile_key)):
     """Get a single business profile by ID."""
-    profile = require_profile_key(slug, x_api_key)
     biz = get_business_by_id(business_id)
     if not biz or biz.get("profile_id") != profile["id"]:
         raise HTTPException(status_code=404, detail="Business not found in this profile.")
@@ -451,10 +447,9 @@ class BatchStatusUpdate(BaseModel):
 def profile_bulk_update_lead_status(
     slug: str,
     payload: BatchStatusUpdate,
-    x_api_key: str = Header(..., alias="X-API-Key"),
+    profile: dict = Depends(require_profile_key),
 ):
     """Bulk update lead status and notes for multiple businesses in this profile."""
-    profile = require_profile_key(slug, x_api_key)
     if payload.lead_status not in LEAD_STATUSES:
         raise HTTPException(status_code=400, detail=f"Invalid status. Choose from: {LEAD_STATUSES}")
     if not payload.business_ids:
@@ -469,10 +464,9 @@ def profile_update_lead_status(
     slug: str, business_id: int,
     lead_status: str = Query(...),
     notes: Optional[str] = Query(None),
-    x_api_key: str = Header(..., alias="X-API-Key"),
+    profile: dict = Depends(require_profile_key),
 ):
     """Update lead status and notes for a business in this profile."""
-    profile = require_profile_key(slug, x_api_key)
     if lead_status not in LEAD_STATUSES:
         raise HTTPException(status_code=400, detail=f"Invalid status. Choose from: {LEAD_STATUSES}")
     biz = get_business_by_id(business_id)
@@ -491,10 +485,9 @@ def profile_export_csv(
     has_phone: Optional[bool] = Query(None),
     has_website: Optional[bool] = Query(None),
     is_sent: Optional[int] = Query(None),
-    x_api_key: str = Header(..., alias="X-API-Key"),
+    profile: dict = Depends(require_profile_key),
 ):
     """Download profile businesses as CSV."""
-    profile = require_profile_key(slug, x_api_key)
     df = get_businesses(
         profile_id=profile["id"],
         state=state, pincode=pincode, niche=niche,
@@ -518,27 +511,24 @@ def profile_export_csv(
 
 
 @app.get("/api/profiles/{slug}/jobs", tags=["Profile Data"])
-def profile_jobs(slug: str, x_api_key: str = Header(..., alias="X-API-Key")):
+def profile_jobs(slug: str, profile: dict = Depends(require_profile_key)):
     """Get scraping job history for this profile."""
-    profile = require_profile_key(slug, x_api_key)
     df = get_scraped_jobs_df(profile_id=profile["id"])
     return {"profile": profile["name"], "total_jobs": len(df), "jobs": df_to_records(df)}
 
 
 @app.get("/api/profiles/{slug}/coverage", tags=["Profile Data"])
-def profile_coverage(slug: str, x_api_key: str = Header(..., alias="X-API-Key")):
+def profile_coverage(slug: str, profile: dict = Depends(require_profile_key)):
     """Get covered pincode/niche combinations for this profile."""
-    profile = require_profile_key(slug, x_api_key)
     return get_covered_summary(profile_id=profile["id"])
 
 
 @app.get("/api/profiles/{slug}/pincode-stats", tags=["Profile Data"])
-def profile_pincode_stats(slug: str, x_api_key: str = Header(..., alias="X-API-Key")):
+def profile_pincode_stats(slug: str, profile: dict = Depends(require_profile_key)):
     """
     Get per-pincode detailed stats: total, phones, websites, sent, unsent, lead status breakdown.
     Organized by state for the Job Logs view.
     """
-    profile = require_profile_key(slug, x_api_key)
     pid = profile["id"]
     from database import get_connection, execute_db
     conn, is_mysql = get_connection()
@@ -626,13 +616,12 @@ class RescrapeRequest(BaseModel):
 
 @app.post("/api/profiles/{slug}/rescrape-pincode", tags=["Profile Data"])
 def rescrape_pincode(slug: str, body: RescrapeRequest,
-                     x_api_key: str = Header(..., alias="X-API-Key")):
+                     profile: dict = Depends(require_profile_key)):
     """
     Re-scrape a single pincode without touching existing is_sent flags or lead statuses.
     New businesses will be added; existing ones (matched by maps_url) will be UPDATED
     only for scraped data fields but NOT for is_sent, sent_at, lead_status.
     """
-    profile = require_profile_key(slug, x_api_key)
     pid = profile["id"]
 
     from database import get_connection, execute_db
@@ -691,13 +680,12 @@ class EnrichRequest(BaseModel):
 
 @app.post("/api/profiles/{slug}/enrich-phones", tags=["Phone Enrichment"])
 def start_enrich(slug: str, body: EnrichRequest = None,
-                 x_api_key: str = Header(..., alias="X-API-Key")):
+                 profile: dict = Depends(require_profile_key)):
     """
     Start phone enrichment for businesses with no phone number.
     Searches Google, JustDial, and Sulekha in the background.
     Optional body: { "business_ids": [1, 2, 3] } to enrich specific businesses only.
     """
-    profile = require_profile_key(slug, x_api_key)
     if is_enrichment_running():
         status = get_enrich_status()
         return {
@@ -725,16 +713,14 @@ def start_enrich(slug: str, body: EnrichRequest = None,
 
 
 @app.get("/api/profiles/{slug}/enrich-phones/status", tags=["Phone Enrichment"])
-def enrich_status(slug: str, x_api_key: str = Header(..., alias="X-API-Key")):
+def enrich_status(slug: str, _profile: dict = Depends(require_profile_key)):
     """Get current phone enrichment progress."""
-    require_profile_key(slug, x_api_key)
     return get_enrich_status()
 
 
 @app.post("/api/profiles/{slug}/enrich-phones/stop", tags=["Phone Enrichment"])
-def stop_enrich(slug: str, x_api_key: str = Header(..., alias="X-API-Key")):
+def stop_enrich(slug: str, _profile: dict = Depends(require_profile_key)):
     """Stop the running phone enrichment job."""
-    require_profile_key(slug, x_api_key)
     stop_enrichment()
     return {"success": True, "message": "Stop signal sent."}
 
