@@ -37,7 +37,9 @@ from database import (
     update_user_status, get_and_mark_unsent_batch, get_batch_delivery_stats, get_delivery_history,
     get_businesses_without_phone, clear_all_data, get_covered_summary,
     count_businesses,
-    verify_admin_login, create_admin_token, verify_admin_token
+    verify_admin_login, create_admin_token, verify_admin_token,
+    register_portal_user, verify_portal_login, get_portal_user_by_email,
+    get_portal_users, update_portal_user_access, delete_portal_user
 )
 
 from profiles_manager import create_new_profile, get_template_names, get_template
@@ -84,16 +86,51 @@ start_night_scheduler()
 
 # ── Auth helpers ──────────────────────────────────────────────────────────────
 
+def _extract_bearer(
+    authorization: Optional[str] = None,
+    x_auth_token: Optional[str] = None,
+) -> Optional[str]:
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    if x_auth_token:
+        return x_auth_token.strip()
+    return None
+
+
 def _is_valid_admin_bearer(
     authorization: Optional[str] = None,
     x_auth_token: Optional[str] = None,
 ) -> bool:
-    token = None
-    if authorization and authorization.lower().startswith("bearer "):
-        token = authorization[7:].strip()
-    elif x_auth_token:
-        token = x_auth_token.strip()
-    return bool(token and verify_admin_token(token))
+    token = _extract_bearer(authorization, x_auth_token)
+    if not token:
+        return False
+    payload = verify_admin_token(token)
+    return bool(payload and payload.get("role", "admin") == "admin")
+
+
+def get_current_actor(
+    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+    x_auth_token: Optional[str] = Header(None, alias="X-Auth-Token"),
+):
+    if x_api_key and hmac.compare_digest(x_api_key, ADMIN_API_KEY):
+        return {"is_admin": True, "role": "admin", "permission": "admin"}
+
+    token = _extract_bearer(authorization, x_auth_token)
+    if token:
+        payload = verify_admin_token(token)
+        if not payload:
+            raise HTTPException(status_code=401, detail="Token expired or invalid.")
+        if payload.get("role", "admin") == "admin":
+            return {"is_admin": True, "role": "admin", "permission": "admin", "email": payload.get("email")}
+        user = get_portal_user_by_email(payload.get("email"))
+        if not user:
+            raise HTTPException(status_code=401, detail="User account not found.")
+        if user["status"] != "APPROVED" or user["permission"] == "none":
+            raise HTTPException(status_code=403, detail=f"Access {user['status'].lower()} or no permission granted.")
+        return {"is_admin": False, "role": "user", "permission": user["permission"], "user": user}
+
+    raise HTTPException(status_code=401, detail="Invalid or missing authentication credentials.")
 
 
 def require_admin(
@@ -101,11 +138,10 @@ def require_admin(
     authorization: Optional[str] = Header(None, alias="Authorization"),
     x_auth_token: Optional[str] = Header(None, alias="X-Auth-Token"),
 ):
-    if _is_valid_admin_bearer(authorization, x_auth_token):
-        return "bearer"
-    if x_api_key and hmac.compare_digest(x_api_key, ADMIN_API_KEY):
-        return x_api_key
-    raise HTTPException(status_code=401, detail="Invalid or missing admin credentials.")
+    actor = get_current_actor(x_api_key, authorization, x_auth_token)
+    if not actor.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Administrator access required.")
+    return x_api_key or "bearer"
 
 
 def require_profile_key(
@@ -114,20 +150,46 @@ def require_profile_key(
     authorization: Optional[str] = Header(None, alias="Authorization"),
     x_auth_token: Optional[str] = Header(None, alias="X-Auth-Token"),
 ):
-    """Allow access via admin session token, admin API key, or matching profile API key."""
-    if _is_valid_admin_bearer(authorization, x_auth_token) or (
-        x_api_key and hmac.compare_digest(x_api_key, ADMIN_API_KEY)
-    ):
+    """Allow access via admin session token, approved portal user token, admin API key, or matching profile API key."""
+    token = _extract_bearer(authorization, x_auth_token)
+    if token or (x_api_key and hmac.compare_digest(x_api_key, ADMIN_API_KEY)):
+        actor = get_current_actor(x_api_key, authorization, x_auth_token)
+        if not actor["is_admin"]:
+            allowed_slug = actor["user"].get("allowed_profile_slug") or ""
+            if not allowed_slug or allowed_slug != slug:
+                raise HTTPException(status_code=403, detail="You do not have access to this workspace.")
         profile = get_profile_by_slug(slug)
+        if not profile:
+            raise HTTPException(status_code=404, detail=f"Profile '{slug}' not found.")
+        profile["_actor"] = actor
+        return profile
     elif x_api_key:
         profile = get_profile_by_api_key(x_api_key)
         if not profile or profile["slug"] != slug:
             raise HTTPException(status_code=401, detail="Invalid API key for this profile.")
+        profile["_actor"] = {"is_admin": True, "role": "api_key", "permission": "admin"}
+        return profile
     else:
         raise HTTPException(status_code=401, detail="Missing authentication credentials.")
-    if not profile:
-        raise HTTPException(status_code=404, detail=f"Profile '{slug}' not found.")
-    return profile
+
+
+def _require_extract_actor(profile: dict):
+    actor = profile.get("_actor") or {}
+    if not actor.get("is_admin") and actor.get("permission") != "extract_and_view":
+        raise HTTPException(status_code=403, detail="View-only permission: you cannot modify or extract data.")
+    return actor
+
+
+def _resolve_niches_filter(profile: dict, requested_niche: Optional[str] = None) -> Optional[list]:
+    actor = profile.get("_actor") or {}
+    if actor.get("is_admin"):
+        return None
+    allowed = (actor.get("user") or {}).get("allowed_niches") or []
+    if not allowed:
+        return None
+    if requested_niche and requested_niche not in allowed:
+        raise HTTPException(status_code=403, detail=f"Niche '{requested_niche}' is not in your allowed niches.")
+    return allowed
 
 
 async def require_delete_password(
@@ -177,9 +239,18 @@ class AdminLoginRequest(BaseModel):
     password: str
 
 
+class PortalRegisterRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+    requested_note: str = ""
+
+
 @app.post("/api/auth/login", tags=["Auth"])
 def admin_login(req: AdminLoginRequest):
     user = verify_admin_login(req.email, req.password)
+    if not user:
+        user = verify_portal_login(req.email, req.password)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid email or password")
     token = create_admin_token(user)
@@ -190,30 +261,46 @@ def admin_login(req: AdminLoginRequest):
     }
 
 
+@app.post("/api/auth/register", tags=["Auth"])
+def portal_register(req: PortalRegisterRequest):
+    try:
+        user = register_portal_user(req.name, req.email, req.password, req.requested_note)
+        return {
+            "success": True,
+            "message": "Account created! Waiting for administrator approval.",
+            "user": user
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.get("/api/auth/verify", tags=["Auth"])
 def admin_verify(
     authorization: Optional[str] = Header(None, alias="Authorization"),
     x_auth_token: Optional[str] = Header(None, alias="X-Auth-Token")
 ):
-    token = None
-    if authorization and authorization.lower().startswith("bearer "):
-        token = authorization[7:].strip()
-    elif x_auth_token:
-        token = x_auth_token.strip()
-        
+    token = _extract_bearer(authorization, x_auth_token)
     if not token:
         raise HTTPException(status_code=401, detail="Missing authentication token")
-        
+
     payload = verify_admin_token(token)
     if not payload:
         raise HTTPException(status_code=401, detail="Token expired or invalid")
-        
+
+    if payload.get("role", "admin") == "user":
+        live_user = get_portal_user_by_email(payload.get("email"))
+        if not live_user:
+            raise HTTPException(status_code=401, detail="Account not found")
+        return {"valid": True, "user": live_user}
+
     return {
         "valid": True,
         "user": {
             "email": payload.get("email"),
             "name": payload.get("name"),
-            "role": payload.get("role", "admin")
+            "role": "admin",
+            "permission": "admin",
+            "status": "APPROVED"
         }
     }
 
@@ -291,11 +378,28 @@ class CreateProfileRequest(BaseModel):
     template: Optional[str] = None  # use a pre-built template
 
 
-@app.get("/api/profiles", tags=["Profiles (Admin)"], dependencies=[Depends(require_admin)])
-def list_profiles():
-    """List all profiles with their slugs, icons, niches, and API keys."""
+@app.get("/api/profiles", tags=["Profiles (Admin)"])
+def list_profiles(actor: dict = Depends(get_current_actor)):
+    """List profiles accessible to the current user (all for admin, assigned only for portal users)."""
     profiles = get_all_profiles()
-    return {"total": len(profiles), "profiles": profiles}
+    if actor.get("is_admin"):
+        return {"total": len(profiles), "profiles": profiles}
+
+    u = actor["user"]
+    allowed_slug = u.get("allowed_profile_slug") or ""
+    allowed_niches = u.get("allowed_niches") or []
+    filtered = []
+    for p in profiles:
+        if allowed_slug and p.get("slug") != allowed_slug:
+            continue
+        p_copy = dict(p)
+        p_copy.pop("api_key", None)
+        if allowed_niches:
+            p_copy["niches"] = [n for n in (p_copy.get("niches") or []) if n in allowed_niches]
+            if not p_copy["niches"]:
+                p_copy["niches"] = list(allowed_niches)
+        filtered.append(p_copy)
+    return {"total": len(filtered), "profiles": filtered}
 
 
 @app.post("/api/profiles", tags=["Profiles (Admin)"], dependencies=[Depends(require_admin)])
@@ -402,18 +506,20 @@ def profile_businesses(
 
     Example: /api/profiles/beauty-saloon/businesses?state=Delhi&has_phone=true
     """
+    niches_filter = _resolve_niches_filter(profile, niche)
     df = get_businesses(
         profile_id=profile["id"],
         state=state, pincode=pincode, niche=niche,
         has_phone=has_phone, has_website=has_website,
         lead_status=lead_status, is_sent=is_sent,
-        page=page, limit=limit
+        page=page, limit=limit, niches_filter=niches_filter
     )
     total_count = count_businesses(
         profile_id=profile["id"],
         state=state, pincode=pincode, niche=niche,
         has_phone=has_phone, has_website=has_website,
-        lead_status=lead_status, is_sent=is_sent
+        lead_status=lead_status, is_sent=is_sent,
+        niches_filter=niches_filter
     )
     return {
         "profile": profile["name"],
@@ -450,6 +556,7 @@ def profile_bulk_update_lead_status(
     profile: dict = Depends(require_profile_key),
 ):
     """Bulk update lead status and notes for multiple businesses in this profile."""
+    _require_extract_actor(profile)
     if payload.lead_status not in LEAD_STATUSES:
         raise HTTPException(status_code=400, detail=f"Invalid status. Choose from: {LEAD_STATUSES}")
     if not payload.business_ids:
@@ -467,6 +574,7 @@ def profile_update_lead_status(
     profile: dict = Depends(require_profile_key),
 ):
     """Update lead status and notes for a business in this profile."""
+    _require_extract_actor(profile)
     if lead_status not in LEAD_STATUSES:
         raise HTTPException(status_code=400, detail=f"Invalid status. Choose from: {LEAD_STATUSES}")
     biz = get_business_by_id(business_id)
@@ -488,12 +596,13 @@ def profile_export_csv(
     profile: dict = Depends(require_profile_key),
 ):
     """Download profile businesses as CSV."""
+    niches_filter = _resolve_niches_filter(profile, niche)
     df = get_businesses(
         profile_id=profile["id"],
         state=state, pincode=pincode, niche=niche,
         has_phone=has_phone, has_website=has_website,
         is_sent=is_sent,
-        limit=200000
+        limit=200000, niches_filter=niches_filter
     )
     if df.empty:
         raise HTTPException(status_code=404, detail="No data found.")
@@ -622,6 +731,7 @@ def rescrape_pincode(slug: str, body: RescrapeRequest,
     New businesses will be added; existing ones (matched by maps_url) will be UPDATED
     only for scraped data fields but NOT for is_sent, sent_at, lead_status.
     """
+    actor = _require_extract_actor(profile)
     pid = profile["id"]
 
     from database import get_connection, execute_db
@@ -686,6 +796,7 @@ def start_enrich(slug: str, body: EnrichRequest = None,
     Searches Google, JustDial, and Sulekha in the background.
     Optional body: { "business_ids": [1, 2, 3] } to enrich specific businesses only.
     """
+    _require_extract_actor(profile)
     if is_enrichment_running():
         status = get_enrich_status()
         return {
@@ -764,12 +875,12 @@ def _cached_pincodes(state: str):
     return get_pincodes_for_state(state)
 
 
-@app.get("/api/states", tags=["Global (Admin)"], dependencies=[Depends(require_admin)])
+@app.get("/api/states", tags=["Global (Admin)"], dependencies=[Depends(get_current_actor)])
 def all_states():
     return {"scraped_states": get_distinct_states(), "all_states": get_states()}
 
 
-@app.get("/api/states/{state}/pincodes", tags=["Global (Admin)"], dependencies=[Depends(require_admin)])
+@app.get("/api/states/{state}/pincodes", tags=["Global (Admin)"], dependencies=[Depends(get_current_actor)])
 def pincodes_for_state(state: str):
     pincodes = _cached_pincodes(state)
     if not pincodes:
@@ -777,7 +888,7 @@ def pincodes_for_state(state: str):
     return {"state": state, "total": len(pincodes), "pincodes": pincodes}
 
 
-@app.get("/api/lead-statuses", tags=["Global (Admin)"], dependencies=[Depends(require_admin)])
+@app.get("/api/lead-statuses", tags=["Global (Admin)"], dependencies=[Depends(get_current_actor)])
 def lead_statuses():
     return {"lead_statuses": LEAD_STATUSES}
 
@@ -969,6 +1080,46 @@ def admin_delivery_history(limit: int = Query(1000)):
     return {"total": len(history), "history": history}
 
 
+class PortalUserAccessUpdate(BaseModel):
+    status: Optional[str] = None              # PENDING, APPROVED, REVOKED
+    permission: Optional[str] = None          # none, view_only, extract_and_view
+    allowed_profile_slug: Optional[str] = None
+    allowed_niches: Optional[List[str]] = None
+
+
+@app.get("/api/admin/portal-users", tags=["User Access (Admin)"], dependencies=[Depends(require_admin)])
+def admin_list_portal_users(status: Optional[str] = Query(None)):
+    """List all registered portal users and their permissions."""
+    users = get_portal_users(status=status)
+    return {"total": len(users), "users": users}
+
+
+@app.patch("/api/admin/portal-users/{user_id}/access", tags=["User Access (Admin)"], dependencies=[Depends(require_admin)])
+def admin_update_portal_user_access(user_id: int, body: PortalUserAccessUpdate):
+    """Approve/revoke a portal user and assign their workspace, allowed niches, and permission level."""
+    if body.status and body.status.upper() not in ("PENDING", "APPROVED", "REVOKED"):
+        raise HTTPException(status_code=400, detail="status must be PENDING, APPROVED, or REVOKED")
+    if body.permission and body.permission not in ("none", "view_only", "extract_and_view"):
+        raise HTTPException(status_code=400, detail="permission must be none, view_only, or extract_and_view")
+    updated = update_portal_user_access(
+        user_id=user_id,
+        status=body.status,
+        permission=body.permission,
+        allowed_profile_slug=body.allowed_profile_slug,
+        allowed_niches=body.allowed_niches,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Portal user not found.")
+    return {"success": True, "user": updated}
+
+
+@app.delete("/api/admin/portal-users/{user_id}", tags=["User Access (Admin)"], dependencies=[Depends(require_admin)])
+def admin_delete_portal_user(user_id: int):
+    if not delete_portal_user(user_id):
+        raise HTTPException(status_code=404, detail="Portal user not found.")
+    return {"success": True}
+
+
 # ════════════════════════════════════════════════════════════════════════════
 # PLAYWRIGHT SCRAPING ENGINE ENDPOINTS
 # ════════════════════════════════════════════════════════════════════════════
@@ -1026,12 +1177,30 @@ class ScrapeStartRequest(BaseModel):
 
 
 @app.post("/api/scrape/start", tags=["Scraping Engine"])
-def api_start_scrape(body: ScrapeStartRequest):
+def api_start_scrape(body: ScrapeStartRequest, actor: dict = Depends(get_current_actor)):
     """
     Launch Playwright scraper in the background.
     Businesses are parsed with high-speed element clicking and
     saved instantly into Aiven MySQL database without data loss.
     """
+    if not actor.get("is_admin") and actor.get("permission") != "extract_and_view":
+        raise HTTPException(status_code=403, detail="You do not have permission to extract data.")
+
+    requested_niches = [n.strip() for n in body.niches if n.strip()]
+    if not actor.get("is_admin"):
+        u = actor["user"]
+        allowed_slug = u.get("allowed_profile_slug") or ""
+        p = get_profile_by_slug(allowed_slug) if allowed_slug else None
+        if not p or p["id"] != body.profile_id:
+            raise HTTPException(status_code=403, detail="You can only extract data for your assigned workspace.")
+        allowed_niches = u.get("allowed_niches") or []
+        if allowed_niches:
+            invalid = [n for n in requested_niches if n not in allowed_niches]
+            if invalid:
+                raise HTTPException(status_code=403, detail=f"Unauthorized niche(s): {', '.join(invalid)}")
+            if not requested_niches:
+                requested_niches = list(allowed_niches)
+
     from scrape_manager import start_scraping
     st = (body.state or "Delhi").strip()
     if not st:
@@ -1040,7 +1209,7 @@ def api_start_scrape(body: ScrapeStartRequest):
         profile_id=body.profile_id,
         state=st,
         pincodes=[p.strip() for p in body.pincodes if p.strip()],
-        niches=[n.strip() for n in body.niches if n.strip()],
+        niches=requested_niches,
         max_scrolls=body.max_scrolls,
         rescan_covered=body.rescan_covered,
         source=body.source or "google_maps"
@@ -1050,7 +1219,7 @@ def api_start_scrape(body: ScrapeStartRequest):
     return res
 
 
-@app.get("/api/scrape/status", tags=["Scraping Engine"])
+@app.get("/api/scrape/status", tags=["Scraping Engine"], dependencies=[Depends(get_current_actor)])
 def api_scrape_status():
     """
     Get live progress, counters, current pincode/niche, and recent items
@@ -1061,31 +1230,28 @@ def api_scrape_status():
 
 
 @app.post("/api/scrape/stop", tags=["Scraping Engine"])
-def api_scrape_stop():
+def api_scrape_stop(actor: dict = Depends(get_current_actor)):
     """Gracefully request the active scraper to stop."""
+    if not actor.get("is_admin") and actor.get("permission") != "extract_and_view":
+        raise HTTPException(status_code=403, detail="You do not have permission to stop extraction.")
     from scrape_manager import stop_scraping
     res = stop_scraping()
     return res
 
 
 @app.get("/api/profiles/{slug}/scrape/session", tags=["Scraping Engine"])
-def api_scrape_session(slug: str):
+def api_scrape_session(slug: str, profile: dict = Depends(require_profile_key)):
     """Check if there is a saved or interrupted scrape session that can be resumed."""
-    p = get_profile_by_slug(slug)
-    if not p:
-        raise HTTPException(status_code=404, detail=f"Profile '{slug}' not found.")
     from scrape_manager import get_last_session_info
-    return get_last_session_info(p["id"])
+    return get_last_session_info(profile["id"])
 
 
 @app.post("/api/profiles/{slug}/scrape/resume", tags=["Scraping Engine"])
-def api_scrape_resume(slug: str):
+def api_scrape_resume(slug: str, profile: dict = Depends(require_profile_key)):
     """Resume an interrupted scrape job from where it left off, skipping already covered pincodes."""
-    p = get_profile_by_slug(slug)
-    if not p:
-        raise HTTPException(status_code=404, detail=f"Profile '{slug}' not found.")
+    _require_extract_actor(profile)
     from scrape_manager import resume_scraping
-    res = resume_scraping(p["id"])
+    res = resume_scraping(profile["id"])
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("message"))
     return res

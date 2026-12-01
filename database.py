@@ -242,6 +242,23 @@ def init_db():
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         """)
 
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS portal_users (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                email VARCHAR(255) NOT NULL UNIQUE,
+                name VARCHAR(255) NOT NULL,
+                password_hash VARCHAR(255) NOT NULL,
+                salt VARCHAR(64) NOT NULL,
+                status VARCHAR(30) DEFAULT 'PENDING',
+                permission VARCHAR(30) DEFAULT 'none',
+                allowed_profile_slug VARCHAR(120) DEFAULT '',
+                allowed_niches LONGTEXT,
+                requested_note TEXT,
+                created_at VARCHAR(100) NOT NULL,
+                updated_at VARCHAR(100) NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        """)
+
         # MySQL safe migrations
         try:
             cur.execute("""
@@ -373,6 +390,23 @@ def init_db():
                 role         TEXT DEFAULT 'admin',
                 created_at   TEXT NOT NULL,
                 updated_at   TEXT NOT NULL
+            )
+        """)
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS portal_users (
+                id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+                email                TEXT NOT NULL UNIQUE,
+                name                 TEXT NOT NULL,
+                password_hash        TEXT NOT NULL,
+                salt                 TEXT NOT NULL,
+                status               TEXT DEFAULT 'PENDING',
+                permission           TEXT DEFAULT 'none',
+                allowed_profile_slug TEXT DEFAULT '',
+                allowed_niches       TEXT DEFAULT '[]',
+                requested_note       TEXT DEFAULT '',
+                created_at           TEXT NOT NULL,
+                updated_at           TEXT NOT NULL
             )
         """)
 
@@ -1017,46 +1051,56 @@ def update_business_phone(business_id: int, phone: str = None, phone_2: str = No
         conn.close()
 
 
+def _build_business_filters(profile_id: int, state: str = None, pincode: str = None,
+                            niche: str = None, has_phone: bool = None, has_website: bool = None,
+                            lead_status: str = None, is_sent: int = None,
+                            niches_filter: list = None):
+    clauses = ["profile_id=?"]
+    params = [profile_id]
+    if state:
+        clauses.append("state=?")
+        params.append(state)
+    if pincode:
+        clauses.append("pincode=?")
+        params.append(pincode)
+    if niche:
+        clauses.append("niche=?")
+        params.append(niche)
+    if niches_filter:
+        placeholders = ",".join(["?" for _ in niches_filter])
+        clauses.append(f"niche IN ({placeholders})")
+        params.extend(niches_filter)
+    if has_phone is True:
+        clauses.append("phone NOT IN ('N/A', '')")
+    elif has_phone is False:
+        clauses.append("(phone IN ('N/A', '') OR phone IS NULL)")
+    if has_website is True:
+        clauses.append("website_available='Yes'")
+    elif has_website is False:
+        clauses.append("website_available!='Yes'")
+    if lead_status:
+        clauses.append("lead_status=?")
+        params.append(lead_status)
+    if is_sent is not None:
+        if is_sent == 1:
+            clauses.append("is_sent = 1")
+        elif is_sent == 0:
+            clauses.append("(is_sent = 0 OR is_sent IS NULL)")
+    return " AND ".join(clauses), params
+
+
 def get_businesses(profile_id: int = 1, state: str = None, pincode: str = None,
                    niche: str = None, has_phone: bool = None, has_website: bool = None,
                    lead_status: str = None, is_sent: int = None,
-                   page: int = 1, limit: int = 500) -> pd.DataFrame:
+                   page: int = 1, limit: int = 500, niches_filter: list = None) -> pd.DataFrame:
     conn, is_mysql = get_connection()
     try:
-        query = "SELECT * FROM businesses WHERE profile_id=?"
-        params = [profile_id]
-
-        if state:
-            query += " AND state=?"
-            params.append(state)
-        if pincode:
-            query += " AND pincode=?"
-            params.append(pincode)
-        if niche:
-            query += " AND niche=?"
-            params.append(niche)
-        if has_phone is True:
-            query += " AND phone NOT IN ('N/A', '')"
-        elif has_phone is False:
-            query += " AND (phone IN ('N/A', '') OR phone IS NULL)"
-
-        if has_website is True:
-            query += " AND website_available='Yes'"
-        elif has_website is False:
-            query += " AND website_available!='Yes'"
-
-        if lead_status:
-            query += " AND lead_status=?"
-            params.append(lead_status)
-
-        if is_sent is not None:
-            if is_sent == 1:
-                query += " AND is_sent = 1"
-            elif is_sent == 0:
-                query += " AND (is_sent = 0 OR is_sent IS NULL)"
-
+        where_sql, params = _build_business_filters(
+            profile_id, state, pincode, niche, has_phone, has_website,
+            lead_status, is_sent, niches_filter
+        )
         offset = max(0, (page - 1) * limit)
-        query += " ORDER BY CASE WHEN lead_status != '🆕 New Lead' THEN 1 ELSE 2 END ASC, updated_at DESC, scraped_at DESC LIMIT ? OFFSET ?"
+        query = f"SELECT * FROM businesses WHERE {where_sql} ORDER BY CASE WHEN lead_status != '🆕 New Lead' THEN 1 ELSE 2 END ASC, updated_at DESC, scraped_at DESC LIMIT ? OFFSET ?"
         params.extend([limit, offset])
 
         cur = execute_db(conn, is_mysql, query, params)
@@ -1071,41 +1115,16 @@ def get_businesses(profile_id: int = 1, state: str = None, pincode: str = None,
 
 def count_businesses(profile_id: int = 1, state: str = None, pincode: str = None,
                      niche: str = None, has_phone: bool = None, has_website: bool = None,
-                     lead_status: str = None, is_sent: int = None) -> int:
+                     lead_status: str = None, is_sent: int = None,
+                     niches_filter: list = None) -> int:
     """Return total count of businesses matching filters for pagination/infinite scroll."""
     conn, is_mysql = get_connection()
     try:
-        query = "SELECT COUNT(*) as cnt FROM businesses WHERE profile_id=?"
-        params = [profile_id]
-
-        if state:
-            query += " AND state=?"
-            params.append(state)
-        if pincode:
-            query += " AND pincode=?"
-            params.append(pincode)
-        if niche:
-            query += " AND niche=?"
-            params.append(niche)
-        if has_phone is True:
-            query += " AND phone NOT IN ('N/A', '')"
-        elif has_phone is False:
-            query += " AND (phone IN ('N/A', '') OR phone IS NULL)"
-
-        if has_website is True:
-            query += " AND website_available='Yes'"
-        elif has_website is False:
-            query += " AND website_available!='Yes'"
-
-        if lead_status:
-            query += " AND lead_status=?"
-            params.append(lead_status)
-
-        if is_sent is not None:
-            if is_sent == 1:
-                query += " AND is_sent = 1"
-            elif is_sent == 0:
-                query += " AND (is_sent = 0 OR is_sent IS NULL)"
+        where_sql, params = _build_business_filters(
+            profile_id, state, pincode, niche, has_phone, has_website,
+            lead_status, is_sent, niches_filter
+        )
+        query = f"SELECT COUNT(*) as cnt FROM businesses WHERE {where_sql}"
 
         cur = execute_db(conn, is_mysql, query, params)
         row = cur.fetchone()
@@ -1612,5 +1631,176 @@ def verify_admin_token(token: str):
         return payload
     except Exception:
         return None
+
+
+# ── Portal User Accounts (Multi-User Email Login & Permissions) ──────────────
+
+def _parse_portal_user(row) -> dict:
+    d = dict(row)
+    raw_niches = d.get("allowed_niches") or "[]"
+    try:
+        d["allowed_niches"] = json.loads(raw_niches) if isinstance(raw_niches, str) else list(raw_niches)
+    except Exception:
+        d["allowed_niches"] = []
+    d["allowed_profile_slug"] = d.get("allowed_profile_slug") or ""
+    d["permission"] = d.get("permission") or "none"
+    d["status"] = d.get("status") or "PENDING"
+    d["role"] = "user"
+    d.pop("password_hash", None)
+    d.pop("salt", None)
+    return d
+
+
+def register_portal_user(name: str, email: str, password: str, requested_note: str = "") -> dict:
+    clean_email = (email or "").strip().lower()
+    clean_name = (name or "").strip()
+    clean_pass = (password or "").strip()
+    if not clean_email or not clean_name or len(clean_pass) < 6:
+        raise ValueError("Name, valid email, and password (min 6 chars) are required.")
+    if ADMIN_LOGIN_EMAIL and clean_email == ADMIN_LOGIN_EMAIL.strip().lower():
+        raise ValueError("This email is reserved.")
+
+    conn, is_mysql = get_connection()
+    try:
+        cur = execute_db(conn, is_mysql, "SELECT id FROM portal_users WHERE LOWER(email)=?", (clean_email,))
+        if cur.fetchone():
+            raise ValueError("An account with this email already exists.")
+
+        salt = secrets.token_hex(16)
+        pwd_hash = hash_admin_password(clean_pass, salt)
+        now = datetime.now().isoformat()
+        execute_db(
+            conn, is_mysql,
+            """
+            INSERT INTO portal_users
+            (email, name, password_hash, salt, status, permission, allowed_profile_slug, allowed_niches, requested_note, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'PENDING', 'none', '', '[]', ?, ?, ?)
+            """,
+            (clean_email, clean_name, pwd_hash, salt, (requested_note or "").strip(), now, now)
+        )
+        if not is_mysql:
+            conn.commit()
+        cur2 = execute_db(
+            conn, is_mysql,
+            "SELECT id, email, name, status, permission, allowed_profile_slug, allowed_niches, requested_note, created_at, updated_at FROM portal_users WHERE LOWER(email)=?",
+            (clean_email,)
+        )
+        return _parse_portal_user(cur2.fetchone())
+    finally:
+        conn.close()
+
+
+def verify_portal_login(email: str, password: str):
+    clean_email = (email or "").strip().lower()
+    clean_pass = (password or "").strip()
+    if not clean_email or not clean_pass:
+        return None
+    conn, is_mysql = get_connection()
+    try:
+        cur = execute_db(
+            conn, is_mysql,
+            "SELECT id, email, name, password_hash, salt, status, permission, allowed_profile_slug, allowed_niches, requested_note FROM portal_users WHERE LOWER(email)=?",
+            (clean_email,)
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+        r = dict(row)
+        computed = hash_admin_password(clean_pass, r["salt"])
+        if not hmac.compare_digest(computed, r["password_hash"]):
+            return None
+        return _parse_portal_user(r)
+    finally:
+        conn.close()
+
+
+def get_portal_user_by_email(email: str):
+    clean_email = (email or "").strip().lower()
+    if not clean_email:
+        return None
+    conn, is_mysql = get_connection()
+    try:
+        cur = execute_db(
+            conn, is_mysql,
+            "SELECT id, email, name, status, permission, allowed_profile_slug, allowed_niches, requested_note, created_at, updated_at FROM portal_users WHERE LOWER(email)=?",
+            (clean_email,)
+        )
+        row = cur.fetchone()
+        return _parse_portal_user(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_portal_users(status: str = None) -> list:
+    conn, is_mysql = get_connection()
+    try:
+        if status:
+            cur = execute_db(
+                conn, is_mysql,
+                "SELECT id, email, name, status, permission, allowed_profile_slug, allowed_niches, requested_note, created_at, updated_at FROM portal_users WHERE status=? ORDER BY id DESC",
+                (status.upper(),)
+            )
+        else:
+            cur = execute_db(
+                conn, is_mysql,
+                "SELECT id, email, name, status, permission, allowed_profile_slug, allowed_niches, requested_note, created_at, updated_at FROM portal_users ORDER BY id DESC"
+            )
+        rows = cur.fetchall()
+        return [_parse_portal_user(r) for r in rows] if rows else []
+    finally:
+        conn.close()
+
+
+def update_portal_user_access(
+    user_id: int,
+    status: str = None,
+    permission: str = None,
+    allowed_profile_slug: str = None,
+    allowed_niches: list = None,
+):
+    conn, is_mysql = get_connection()
+    try:
+        sets = []
+        params = []
+        if status is not None:
+            sets.append("status=?")
+            params.append(status.upper())
+        if permission is not None:
+            sets.append("permission=?")
+            params.append(permission)
+        if allowed_profile_slug is not None:
+            sets.append("allowed_profile_slug=?")
+            params.append(allowed_profile_slug)
+        if allowed_niches is not None:
+            sets.append("allowed_niches=?")
+            params.append(json.dumps(allowed_niches))
+        if not sets:
+            return None
+        sets.append("updated_at=?")
+        params.append(datetime.now().isoformat())
+        params.append(user_id)
+        execute_db(conn, is_mysql, f"UPDATE portal_users SET {', '.join(sets)} WHERE id=?", params)
+        if not is_mysql:
+            conn.commit()
+        cur = execute_db(
+            conn, is_mysql,
+            "SELECT id, email, name, status, permission, allowed_profile_slug, allowed_niches, requested_note, created_at, updated_at FROM portal_users WHERE id=?",
+            (user_id,)
+        )
+        row = cur.fetchone()
+        return _parse_portal_user(row) if row else None
+    finally:
+        conn.close()
+
+
+def delete_portal_user(user_id: int) -> bool:
+    conn, is_mysql = get_connection()
+    try:
+        cur = execute_db(conn, is_mysql, "DELETE FROM portal_users WHERE id=?", (user_id,))
+        if not is_mysql:
+            conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
 
 

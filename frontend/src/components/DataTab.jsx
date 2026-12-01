@@ -58,7 +58,7 @@ const clearSessionCache = () => {
   } catch {}
 };
 
-export default function DataTab({ activeProfile, onDataChanged }) {
+export default function DataTab({ activeProfile, onDataChanged, isReadOnly = false, isAdmin = true }) {
   const [businesses, setBusinesses] = useState([]);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -410,18 +410,20 @@ export default function DataTab({ activeProfile, onDataChanged }) {
 
         <div className="flex items-center gap-3 flex-wrap">
           {/* Clear / Delete All Data button */}
-          <button
-            onClick={handleClearAllData}
-            disabled={clearingData}
-            title="Delete all scraped data for this profile to start fresh"
-            className="bg-rose-950/60 hover:bg-rose-900/80 border border-rose-800/60 text-rose-300 hover:text-white text-xs font-semibold px-3.5 py-2.5 rounded-xl transition flex items-center gap-2 disabled:opacity-50"
-          >
-            {clearingData ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4 text-rose-400" />}
-            Clear All Data
-          </button>
+          {isAdmin && (
+            <button
+              onClick={handleClearAllData}
+              disabled={clearingData}
+              title="Delete all scraped data for this profile to start fresh"
+              className="bg-rose-950/60 hover:bg-rose-900/80 border border-rose-800/60 text-rose-300 hover:text-white text-xs font-semibold px-3.5 py-2.5 rounded-xl transition flex items-center gap-2 disabled:opacity-50"
+            >
+              {clearingData ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4 text-rose-400" />}
+              Clear All Data
+            </button>
+          )}
 
           {/* Find Missing Phones button */}
-          {enrichStatus?.status === "running" ? (
+          {!isReadOnly && (enrichStatus?.status === "running" ? (
             <button
               onClick={handleStopEnrich}
               className="bg-red-600 hover:bg-red-500 text-white text-xs font-bold px-4 py-2.5 rounded-xl flex items-center gap-2 transition"
@@ -435,7 +437,7 @@ export default function DataTab({ activeProfile, onDataChanged }) {
             >
               <Zap className="w-4 h-4" /> Find Missing Phones
             </button>
-          )}
+          ))}
 
           {/* Export Unsent Only CSV */}
           <button
@@ -679,7 +681,7 @@ export default function DataTab({ activeProfile, onDataChanged }) {
                   <tbody className="divide-y divide-slate-800/60 text-slate-300">
                     {/* UNSENT ROWS — top, white background */}
                     {unsent.map((b) => (
-                      <BusinessRow key={b.id} b={b} copiedId={copiedId} onCopy={handleCopyMap} onStatusChange={handleStatusChange} />
+                      <BusinessRow key={b.id} b={b} copiedId={copiedId} onCopy={handleCopyMap} onStatusChange={handleStatusChange} isReadOnly={isReadOnly} />
                     ))}
                     {/* Divider between unsent and sent */}
                     {unsent.length > 0 && sent.length > 0 && (
@@ -691,7 +693,7 @@ export default function DataTab({ activeProfile, onDataChanged }) {
                     )}
                     {/* SENT ROWS — bottom, green tinted */}
                     {sent.map((b) => (
-                      <BusinessRow key={b.id} b={b} copiedId={copiedId} onCopy={handleCopyMap} onStatusChange={handleStatusChange} />
+                      <BusinessRow key={b.id} b={b} copiedId={copiedId} onCopy={handleCopyMap} onStatusChange={handleStatusChange} isReadOnly={isReadOnly} />
                     ))}
                   </tbody>
                 </table>
@@ -734,7 +736,7 @@ export default function DataTab({ activeProfile, onDataChanged }) {
 }
 
 
-function BusinessRow({ b, copiedId, onCopy, onStatusChange }) {
+function BusinessRow({ b, copiedId, onCopy, onStatusChange, isReadOnly = false }) {
   const [currentStatus, setCurrentStatus] = useState(b.lead_status || "🆕 New Lead");
   const [isUpdating, setIsUpdating] = useState(false);
 
@@ -781,8 +783,8 @@ function BusinessRow({ b, copiedId, onCopy, onStatusChange }) {
           <select
             value={currentStatus}
             onChange={handleStatusChange}
-            disabled={isUpdating}
-            className="text-[10px] bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-slate-300 outline-none focus:border-emerald-500"
+            disabled={isUpdating || isReadOnly}
+            className="text-[10px] bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-slate-300 outline-none focus:border-emerald-500 disabled:opacity-50"
           >
             {LEAD_STATUS_OPTIONS.map((opt) => (
               <option key={opt} value={opt}>{opt}</option>

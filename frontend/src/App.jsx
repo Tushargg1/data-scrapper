@@ -69,12 +69,30 @@ export default function App() {
   const [apiUrl, setApiUrl] = useState(getApiBaseUrl());
   const [tabRefreshKey, setTabRefreshKey] = useState(0);
 
-  const refreshAll = async () => {
+  const isAdmin = authUser?.role === "admin";
+  const userPermission = isAdmin ? "admin" : (authUser?.permission || "none");
+  const isBlockedUser = !isAdmin && (authUser?.status !== "APPROVED" || userPermission === "none");
+  const isReadOnly = !isAdmin && userPermission === "view_only";
+
+  const visibleTabs = TABS.filter(t => {
+    if (isAdmin) return true;
+    if (userPermission === "extract_and_view") return ["dashboard", "scrape", "data", "jobs"].includes(t.id);
+    if (userPermission === "view_only") return ["dashboard", "data"].includes(t.id);
+    return false;
+  });
+
+  const refreshAll = async (userObj = authUser) => {
+    const adminUser = userObj?.role === "admin";
+    const blocked = !adminUser && (userObj?.status !== "APPROVED" || (userObj?.permission || "none") === "none");
     setLoading(true); setConnError("");
     try {
       const info = await getRootInfo();
       setDbEngine(info.db_engine || "mysql");
       setApiOnline(true);
+      if (blocked) {
+        setProfiles([]); setActiveProfile(null); setStats(null);
+        return;
+      }
       const pList = await getProfiles();
       setProfiles(pList || []);
       const savedSlug = localStorage.getItem("active_profile_slug");
@@ -82,7 +100,8 @@ export default function App() {
       if (!selected && pList.length > 0) selected = pList[0];
       setActiveProfile(selected || null);
       if (selected) setStats(await getProfileStats(selected.slug, selected.api_key));
-      else setStats(await getGlobalStats());
+      else if (adminUser) setStats(await getGlobalStats());
+      else setStats(null);
     } catch (err) {
       setApiOnline(false);
       setConnError(`Cannot connect to backend: ${err.message}`);
@@ -98,13 +117,13 @@ export default function App() {
         if (res?.valid) {
           setAuthUser(res.user);
           localStorage.setItem("admin_auth_user", JSON.stringify(res.user));
-          refreshAll();
+          refreshAll(res.user);
         } else {
           setAuthToken(""); setAuthUser(null);
           localStorage.removeItem("admin_auth_token");
           localStorage.removeItem("admin_auth_user");
         }
-      } catch { refreshAll(); }
+      } catch { refreshAll(authUser); }
       finally { setAuthChecking(false); }
     };
     checkAuth();
@@ -114,13 +133,28 @@ export default function App() {
     setAuthToken(token); setAuthUser(user);
     localStorage.setItem("admin_auth_token", token);
     localStorage.setItem("admin_auth_user", JSON.stringify(user));
-    refreshAll();
+    refreshAll(user);
   };
 
   const handleLogout = () => {
     setAuthToken(""); setAuthUser(null);
     localStorage.removeItem("admin_auth_token");
     localStorage.removeItem("admin_auth_user");
+  };
+
+  const handleCheckMyStatus = async () => {
+    const token = localStorage.getItem("admin_auth_token");
+    if (!token) return;
+    try {
+      const res = await verifyAdminToken(token);
+      if (res?.valid) {
+        setAuthUser(res.user);
+        localStorage.setItem("admin_auth_user", JSON.stringify(res.user));
+        refreshAll(res.user);
+      }
+    } catch (err) {
+      console.error("Status check failed:", err);
+    }
   };
 
   const handleSelectProfile = (p) => {
@@ -142,6 +176,55 @@ export default function App() {
     </div>
   );
   if (!authToken) return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
+
+  if (isBlockedUser) {
+    const isRevoked = authUser?.status === "REVOKED";
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-3xl p-8 text-center space-y-5 shadow-2xl">
+          <div className={`mx-auto w-14 h-14 rounded-2xl flex items-center justify-center ${isRevoked ? "bg-rose-500/15 text-rose-400 border border-rose-500/30" : "bg-amber-500/15 text-amber-400 border border-amber-500/30"}`}>
+            <AlertTriangle className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-xl font-bold text-white">
+              {isRevoked ? "Access Revoked" : "Waiting for Admin Approval"}
+            </h2>
+            <p className="text-xs text-slate-400">
+              Signed in as <strong className="text-slate-200">{authUser?.email}</strong>
+            </p>
+          </div>
+          <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-xs text-slate-400 space-y-1.5 text-left">
+            <div>Status: <span className={`font-bold ${isRevoked ? "text-rose-400" : "text-amber-400"}`}>{authUser?.status || "PENDING"}</span></div>
+            <div>Permission: <span className="font-mono text-slate-300">{authUser?.permission || "none"}</span></div>
+            {authUser?.requested_note && (
+              <div className="text-slate-500">Request: {authUser.requested_note}</div>
+            )}
+          </div>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            {isRevoked
+              ? "Your access to this workspace has been revoked or restricted by the administrator."
+              : "Your account has been created. Once the administrator approves your account and assigns your niche permissions, click Check Status."}
+          </p>
+          <div className="flex gap-3 pt-1">
+            <button
+              onClick={handleCheckMyStatus}
+              className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition flex items-center justify-center gap-2"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Check Status
+            </button>
+            <button
+              onClick={handleLogout}
+              className="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs border border-slate-700 transition flex items-center justify-center gap-2"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const effectiveTab = visibleTabs.some(t => t.id === activeTab) ? activeTab : (visibleTabs[0]?.id || "dashboard");
 
   return (
     <div className="w-full min-h-screen bg-slate-950 text-slate-100 flex">
@@ -187,9 +270,9 @@ export default function App() {
 
         {/* Nav Links */}
         <nav className="flex-1 px-3 py-4 space-y-0.5">
-          {TABS.map(tab => {
+          {visibleTabs.map(tab => {
             const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
+            const isActive = effectiveTab === tab.id;
             return (
               <button
                 key={tab.id}
@@ -244,10 +327,12 @@ export default function App() {
             className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-slate-400 hover:text-white hover:bg-slate-800 transition font-medium">
             <RefreshCw className="w-3.5 h-3.5" /> Refresh Data
           </button>
-          <button onClick={() => setShowSettings(true)}
-            className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-slate-400 hover:text-white hover:bg-slate-800 transition font-medium">
-            <Settings className="w-3.5 h-3.5" /> Backend Settings
-          </button>
+          {isAdmin && (
+            <button onClick={() => setShowSettings(true)}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-slate-400 hover:text-white hover:bg-slate-800 transition font-medium">
+              <Settings className="w-3.5 h-3.5" /> Backend Settings
+            </button>
+          )}
           {authUser && (
             <div className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-slate-500 bg-slate-800/50">
               <UserCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -272,15 +357,20 @@ export default function App() {
         <header className="h-14 border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-30 flex items-center justify-between px-6 w-full">
           <div className="flex items-center gap-3">
             <span className="text-sm font-bold text-white">
-              {TABS.find(t => t.id === activeTab)?.label || "Dashboard"}
+              {visibleTabs.find(t => t.id === effectiveTab)?.label || "Dashboard"}
             </span>
             {activeProfile && (
               <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-400">
                 {activeProfile.icon} {activeProfile.name}
               </span>
             )}
+            {!isAdmin && (
+              <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold">
+                {isReadOnly ? "View Only" : "Extract & View"}
+              </span>
+            )}
           </div>
-          {activeProfile && (
+          {isAdmin && activeProfile && (
             <button
               onClick={() => { navigator.clipboard.writeText(activeProfile.api_key); }}
               title="Copy API Key"
@@ -315,33 +405,41 @@ export default function App() {
               </div>
             ) : (
               <>
-                <div className={activeTab === "dashboard" ? "contents" : "hidden"}>
+                <div className={effectiveTab === "dashboard" ? "contents" : "hidden"}>
                   <DashboardTab stats={stats} activeProfile={activeProfile} onNavigateTab={handleTabChange} />
                 </div>
-                <div className={activeTab === "scrape" ? "contents" : "hidden"}>
-                  <ScraperTab activeProfile={activeProfile} onDataChanged={refreshAll} onNavigateTab={handleTabChange} />
+                {visibleTabs.some(t => t.id === "scrape") && (
+                  <div className={effectiveTab === "scrape" ? "contents" : "hidden"}>
+                    <ScraperTab activeProfile={activeProfile} onDataChanged={() => refreshAll()} onNavigateTab={handleTabChange} />
+                  </div>
+                )}
+                {isAdmin && (
+                  <>
+                    <div className={effectiveTab === "profiles" ? "contents" : "hidden"}>
+                      <ProfilesTab profiles={profiles} onProfileCreated={handleProfileCreated} onProfileDeleted={handleProfileDeleted} />
+                    </div>
+                    <div className={effectiveTab === "leads" ? "contents" : "hidden"}>
+                      <LeadsTab activeProfile={activeProfile} />
+                    </div>
+                    <div className={effectiveTab === "users" ? "contents" : "hidden"}>
+                      <UsersTab profiles={profiles} />
+                    </div>
+                    <div className={effectiveTab === "history" ? "contents" : "hidden"}>
+                      <DeliveryHistoryTab />
+                    </div>
+                    <div className={effectiveTab === "api_docs" ? "contents" : "hidden"}>
+                      <ApiDocsTab activeProfile={activeProfile} />
+                    </div>
+                  </>
+                )}
+                <div className={effectiveTab === "data" ? "contents" : "hidden"}>
+                  <DataTab activeProfile={activeProfile} onDataChanged={() => refreshAll()} isReadOnly={isReadOnly} isAdmin={isAdmin} />
                 </div>
-                <div className={activeTab === "profiles" ? "contents" : "hidden"}>
-                  <ProfilesTab profiles={profiles} onProfileCreated={handleProfileCreated} onProfileDeleted={handleProfileDeleted} />
-                </div>
-                <div className={activeTab === "leads" ? "contents" : "hidden"}>
-                  <LeadsTab activeProfile={activeProfile} />
-                </div>
-                <div className={activeTab === "users" ? "contents" : "hidden"}>
-                  <UsersTab />
-                </div>
-                <div className={activeTab === "history" ? "contents" : "hidden"}>
-                  <DeliveryHistoryTab />
-                </div>
-                <div className={activeTab === "data" ? "contents" : "hidden"}>
-                  <DataTab activeProfile={activeProfile} onDataChanged={refreshAll} />
-                </div>
-                <div className={activeTab === "jobs" ? "contents" : "hidden"}>
-                  <JobsTab activeProfile={activeProfile} />
-                </div>
-                <div className={activeTab === "api_docs" ? "contents" : "hidden"}>
-                  <ApiDocsTab activeProfile={activeProfile} />
-                </div>
+                {visibleTabs.some(t => t.id === "jobs") && (
+                  <div className={effectiveTab === "jobs" ? "contents" : "hidden"}>
+                    <JobsTab activeProfile={activeProfile} />
+                  </div>
+                )}
               </>
             )}
           </TabErrorBoundary>

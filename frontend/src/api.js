@@ -340,6 +340,32 @@ export async function loginUser(email, password) {
   });
 }
 
+export async function registerPortalAccount({ name, email, password, requested_note }) {
+  return request("/api/auth/register", {
+    method: "POST",
+    body: { name, email, password, requested_note }
+  });
+}
+
+export async function getPortalUsers(status) {
+  const q = status ? `?status=${encodeURIComponent(status)}` : "";
+  const res = await request(`/api/admin/portal-users${q}`);
+  return res.users || [];
+}
+
+export async function updatePortalUserAccess(userId, payload) {
+  return request(`/api/admin/portal-users/${userId}/access`, {
+    method: "PATCH",
+    body: payload
+  });
+}
+
+export async function deletePortalUserAccount(userId) {
+  return request(`/api/admin/portal-users/${userId}`, {
+    method: "DELETE"
+  });
+}
+
 export async function verifyAdminToken(token) {
   return request("/api/auth/verify", {
     headers: {
