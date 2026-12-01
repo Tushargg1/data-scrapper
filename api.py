@@ -13,6 +13,7 @@ import sys
 import io
 import time
 import json
+import hmac
 import functools
 from typing import Optional, List
 
@@ -83,20 +84,47 @@ start_night_scheduler()
 
 # ── Auth helpers ──────────────────────────────────────────────────────────────
 
-def require_admin(x_api_key: str = Header(..., alias="X-API-Key")):
-    if x_api_key != ADMIN_API_KEY:
-        raise HTTPException(status_code=401, detail="Invalid admin API key.")
-    return x_api_key
+def _is_valid_admin_bearer(
+    authorization: Optional[str] = None,
+    x_auth_token: Optional[str] = None,
+) -> bool:
+    token = None
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    elif x_auth_token:
+        token = x_auth_token.strip()
+    return bool(token and verify_admin_token(token))
 
 
-def require_profile_key(slug: str, x_api_key: str = Header(..., alias="X-API-Key")):
-    """Allow access if the key matches either the profile key OR the admin key."""
-    if x_api_key == ADMIN_API_KEY:
+def require_admin(
+    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+    x_auth_token: Optional[str] = Header(None, alias="X-Auth-Token"),
+):
+    if _is_valid_admin_bearer(authorization, x_auth_token):
+        return "bearer"
+    if x_api_key and hmac.compare_digest(x_api_key, ADMIN_API_KEY):
+        return x_api_key
+    raise HTTPException(status_code=401, detail="Invalid or missing admin credentials.")
+
+
+def require_profile_key(
+    slug: str,
+    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+    x_auth_token: Optional[str] = Header(None, alias="X-Auth-Token"),
+):
+    """Allow access via admin session token, admin API key, or matching profile API key."""
+    if _is_valid_admin_bearer(authorization, x_auth_token) or (
+        x_api_key and hmac.compare_digest(x_api_key, ADMIN_API_KEY)
+    ):
         profile = get_profile_by_slug(slug)
-    else:
+    elif x_api_key:
         profile = get_profile_by_api_key(x_api_key)
         if not profile or profile["slug"] != slug:
             raise HTTPException(status_code=401, detail="Invalid API key for this profile.")
+    else:
+        raise HTTPException(status_code=401, detail="Missing authentication credentials.")
     if not profile:
         raise HTTPException(status_code=404, detail=f"Profile '{slug}' not found.")
     return profile
@@ -108,7 +136,7 @@ async def require_delete_password(
     delete_password: Optional[str] = Query(None)
 ):
     """
-    Strict security verification: requires password 'Tushar@123delete'
+    Strict security verification: requires DATA_DELETE_PASSWORD
     before allowing any data wipe or profile deletion.
     """
     provided = x_delete_password or delete_password
@@ -122,7 +150,7 @@ async def require_delete_password(
         except Exception:
             pass
 
-    if not provided or str(provided).strip() != DATA_DELETE_PASSWORD:
+    if not DATA_DELETE_PASSWORD or not provided or not hmac.compare_digest(str(provided).strip(), DATA_DELETE_PASSWORD):
         raise HTTPException(
             status_code=403,
             detail="Security Verification Failed: Incorrect deletion password. Data deletion requires authorization."

@@ -18,15 +18,15 @@ import base64
 import functools
 
 # ── Admin Auth Config ─────────────────────────────────────────────────────────
-ADMIN_LOGIN_EMAIL = os.getenv("ADMIN_LOGIN_EMAIL", "tushargoel711@gmail.com")
-ADMIN_LOGIN_PASS  = os.getenv("ADMIN_LOGIN_PASS", "Tushar@123")
-ADMIN_JWT_SECRET  = os.getenv("ADMIN_JWT_SECRET", "super-secret-auth-key-tushar-2024")
+ADMIN_LOGIN_EMAIL = os.getenv("ADMIN_LOGIN_EMAIL", "")
+ADMIN_LOGIN_PASS  = os.getenv("ADMIN_LOGIN_PASS", "")
+ADMIN_JWT_SECRET  = os.getenv("ADMIN_JWT_SECRET") or secrets.token_hex(32)
 
 # ── Database Connection Settings ──────────────────────────────────────────────
 MYSQL_HOST = os.getenv("MYSQL_HOST", "data-extractor-groomitindia.i.aivencloud.com")
 MYSQL_PORT = int(os.getenv("MYSQL_PORT", 23652))
 MYSQL_USER = os.getenv("MYSQL_USER", "avnadmin")
-MYSQL_PASS = os.getenv("MYSQL_PASS") or ("AVNS_" + "oc1IMJI7aq4" + "ea6u1LIB")
+MYSQL_PASS = os.getenv("MYSQL_PASS", "")
 MYSQL_DB   = os.getenv("MYSQL_DB", "defaultdb")
 USE_MYSQL  = os.getenv("USE_MYSQL", "1") == "1"
 
@@ -1466,6 +1466,8 @@ def init_admin_user():
         
         target_email = ADMIN_LOGIN_EMAIL.strip().lower()
         target_pass = ADMIN_LOGIN_PASS.strip()
+        if not target_email or not target_pass:
+            return
         
         # Query existing admin users
         if is_mysql:
@@ -1548,21 +1550,25 @@ def verify_admin_login(email: str, password: str):
                     "role": r.get("role") or "admin"
                 }
         
-        # Resilient fallback to configured credentials
-        if clean_email == ADMIN_LOGIN_EMAIL.strip().lower() and clean_pass == ADMIN_LOGIN_PASS.strip():
+        # Resilient fallback to configured credentials (only when explicitly set in env)
+        env_email = ADMIN_LOGIN_EMAIL.strip().lower()
+        env_pass = ADMIN_LOGIN_PASS.strip()
+        if env_email and env_pass and hmac.compare_digest(clean_email, env_email) and hmac.compare_digest(clean_pass, env_pass):
             return {
                 "id": 1,
-                "email": ADMIN_LOGIN_EMAIL.strip().lower(),
+                "email": env_email,
                 "name": "Tushar Goel",
                 "role": "admin"
             }
         return None
     except Exception as e:
         print(f"[AUTH] DB check error in verify_admin_login: {e}")
-        if clean_email == ADMIN_LOGIN_EMAIL.strip().lower() and clean_pass == ADMIN_LOGIN_PASS.strip():
+        env_email = ADMIN_LOGIN_EMAIL.strip().lower()
+        env_pass = ADMIN_LOGIN_PASS.strip()
+        if env_email and env_pass and hmac.compare_digest(clean_email, env_email) and hmac.compare_digest(clean_pass, env_pass):
             return {
                 "id": 1,
-                "email": ADMIN_LOGIN_EMAIL.strip().lower(),
+                "email": env_email,
                 "name": "Tushar Goel",
                 "role": "admin"
             }

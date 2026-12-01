@@ -1,10 +1,12 @@
-import { getApiBaseUrl, ADMIN_API_KEY } from "./config";
+import { getApiBaseUrl } from "./config";
 
 async function request(path, options = {}, retries = 1) {
   const base = getApiBaseUrl();
   const url = `${base}${path}`;
+  const token = localStorage.getItem("admin_auth_token");
   const headers = {
     "Accept": "application/json",
+    ...(token ? { "Authorization": `Bearer ${token}` } : {}),
     ...(options.headers || {})
   };
 
@@ -54,20 +56,20 @@ export async function getRootInfo() {
 
 export async function getGlobalStats() {
   return request("/api/stats", {
-    headers: { "X-API-Key": ADMIN_API_KEY }
+    headers: {}
   });
 }
 
 export async function getProfileStats(slug, apiKey) {
   return request(`/api/profiles/${slug}/stats`, {
-    headers: { "X-API-Key": apiKey || ADMIN_API_KEY }
+    headers: { ...(apiKey ? { "X-API-Key": apiKey } : {}) }
   });
 }
 
 // ── Profiles ────────────────────────────────────────────────────────────────
 export async function getProfiles() {
   const res = await request("/api/profiles", {
-    headers: { "X-API-Key": ADMIN_API_KEY }
+    headers: {}
   });
   return res.profiles || [];
 }
@@ -75,7 +77,7 @@ export async function getProfiles() {
 export async function createProfile(data) {
   return request("/api/profiles", {
     method: "POST",
-    headers: { "X-API-Key": ADMIN_API_KEY },
+    headers: {},
     body: data
   });
 }
@@ -84,8 +86,7 @@ export async function deleteProfile(slug, deletePassword = "") {
   return request(`/api/profiles/${slug}?delete_password=${encodeURIComponent(deletePassword)}`, {
     method: "DELETE",
     headers: {
-      "X-API-Key": ADMIN_API_KEY,
-      ...(deletePassword ? { "X-Delete-Password": deletePassword } : {})
+            ...(deletePassword ? { "X-Delete-Password": deletePassword } : {})
     }
   });
 }
@@ -94,7 +95,7 @@ export async function clearProfileData(slug, apiKey, deletePassword = "") {
   return request(`/api/profiles/${slug}/data?delete_password=${encodeURIComponent(deletePassword)}`, {
     method: "DELETE",
     headers: {
-      "X-API-Key": apiKey || ADMIN_API_KEY,
+      ...(apiKey ? { "X-API-Key": apiKey } : {}),
       ...(deletePassword ? { "X-Delete-Password": deletePassword } : {})
     }
   });
@@ -103,7 +104,7 @@ export async function clearProfileData(slug, apiKey, deletePassword = "") {
 
 export async function getTemplates() {
   const res = await request("/api/profiles/templates", {
-    headers: { "X-API-Key": ADMIN_API_KEY }
+    headers: {}
   });
   return res.templates || {};
 }
@@ -111,14 +112,14 @@ export async function getTemplates() {
 // ── Geo Reference ───────────────────────────────────────────────────────────
 export async function getStates() {
   const res = await request("/api/states", {
-    headers: { "X-API-Key": ADMIN_API_KEY }
+    headers: {}
   });
   return res.all_states || [];
 }
 
 export async function getPincodes(state) {
   const res = await request(`/api/states/${encodeURIComponent(state)}/pincodes`, {
-    headers: { "X-API-Key": ADMIN_API_KEY }
+    headers: {}
   });
   return res.pincodes || [];
 }
@@ -137,7 +138,7 @@ export async function getBusinesses(slug, apiKey, params = {}) {
   query.append("limit", params.limit || 50);
 
   return request(`/api/profiles/${slug}/businesses?${query.toString()}`, {
-    headers: { "X-API-Key": apiKey || ADMIN_API_KEY }
+    headers: { ...(apiKey ? { "X-API-Key": apiKey } : {}) }
   });
 }
 
@@ -148,14 +149,14 @@ export async function updateLeadStatus(slug, businessId, status, notes, apiKey) 
 
   return request(`/api/profiles/${slug}/businesses/${businessId}/status?${query.toString()}`, {
     method: "PATCH",
-    headers: { "X-API-Key": apiKey || ADMIN_API_KEY }
+    headers: { ...(apiKey ? { "X-API-Key": apiKey } : {}) }
   });
 }
 
 export async function bulkUpdateLeadStatus(slug, businessIds, status, notes = null, apiKey) {
   return request(`/api/profiles/${slug}/businesses/batch-status`, {
     method: "PATCH",
-    headers: { "X-API-Key": apiKey || ADMIN_API_KEY },
+    headers: { ...(apiKey ? { "X-API-Key": apiKey } : {}) },
     body: {
       business_ids: businessIds,
       lead_status: status,
@@ -226,7 +227,7 @@ export async function stopEnrichment(slug, apiKey) {
 export async function getApiUsers(status) {
   const query = status ? `?status=${status}` : "";
   const res = await request(`/api/admin/users${query}`, {
-    headers: { "X-API-Key": ADMIN_API_KEY }
+    headers: {}
   });
   return res.users || [];
 }
@@ -234,14 +235,14 @@ export async function getApiUsers(status) {
 export async function updateUserStatus(userCode, status) {
   return request(`/api/admin/users/${userCode}/status`, {
     method: "PATCH",
-    headers: { "X-API-Key": ADMIN_API_KEY },
+    headers: {},
     body: { status }
   });
 }
 
 export async function getDeliveryHistory(limit = 1000) {
   const res = await request(`/api/admin/delivery-history?limit=${limit}`, {
-    headers: { "X-API-Key": ADMIN_API_KEY }
+    headers: {}
   });
   return res.history || [];
 }
@@ -266,27 +267,27 @@ export async function fetchBatchDelivery(userCode) {
 // ── Job History ─────────────────────────────────────────────────────────────
 export async function getJobHistory(slug, apiKey) {
   const res = await request(`/api/profiles/${slug}/jobs`, {
-    headers: { "X-API-Key": apiKey || ADMIN_API_KEY }
+    headers: { ...(apiKey ? { "X-API-Key": apiKey } : {}) }
   });
   return res.jobs || [];
 }
 
 export async function getProfileCoverage(slug, apiKey) {
   return request(`/api/profiles/${slug}/coverage`, {
-    headers: { "X-API-Key": apiKey || ADMIN_API_KEY }
+    headers: { ...(apiKey ? { "X-API-Key": apiKey } : {}) }
   });
 }
 
 export async function getPincodeStats(slug, apiKey) {
   return request(`/api/profiles/${slug}/pincode-stats`, {
-    headers: { "X-API-Key": apiKey || ADMIN_API_KEY }
+    headers: { ...(apiKey ? { "X-API-Key": apiKey } : {}) }
   });
 }
 
 export async function rescrapePin(slug, apiKey, pincode, maxScrolls = 3, source = "google_maps") {
   return request(`/api/profiles/${slug}/rescrape-pincode`, {
     method: "POST",
-    headers: { "X-API-Key": apiKey || ADMIN_API_KEY, "Content-Type": "application/json" },
+    headers: { ...(apiKey ? { "X-API-Key": apiKey } : {}), "Content-Type": "application/json" },
     body: JSON.stringify({ pincode, max_scrolls: maxScrolls, source })
   });
 }

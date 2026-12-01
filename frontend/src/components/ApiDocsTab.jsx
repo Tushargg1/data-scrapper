@@ -4,7 +4,7 @@ import {
   Send, Package, AlertCircle, Loader2 
 } from "lucide-react";
 import { fetchBatchDelivery } from "../api";
-import { getApiBaseUrl, ADMIN_API_KEY } from "../config";
+import { getApiBaseUrl } from "../config";
 
 export default function ApiDocsTab({ activeProfile }) {
   const [testUserCode, setTestUserCode] = useState("");
