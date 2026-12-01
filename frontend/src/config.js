@@ -1,5 +1,5 @@
 // Configuration for API endpoint
-export const DEFAULT_API_URL = "https://data-scrapper-n7ua.onrender.com";
+export const DEFAULT_API_URL = "https://data-scrapper-5njd.onrender.com";
 export const ADMIN_API_KEY = "admin-secret-key-change-me-2024";
 
 export function getApiBaseUrl() {

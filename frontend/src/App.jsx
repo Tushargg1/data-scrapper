@@ -211,8 +211,9 @@ export default function App() {
         {/* Backend & DB Status */}
         <div className="px-4 py-3 border-t border-slate-800 space-y-2">
           <a
-            href="https://dashboard.render.com/web/srv-dafqh9ou01pc73bifgj0"
+            href="https://dashboard.render.com/web/srv-dc7ik4k0916s73ahcrl0"
             target="_blank" rel="noopener noreferrer"
+            title="Render Backend (tushar7323@gmail.com)"
             className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 hover:border-slate-600 transition text-xs text-slate-400 hover:text-slate-300"
           >
             <span className={`w-2 h-2 rounded-full shrink-0 ${apiOnline ? "bg-emerald-400 animate-pulse" : "bg-rose-500 animate-pulse"}`} />
@@ -364,16 +365,16 @@ export default function App() {
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">Backend API URL</label>
                 <input
                   type="text" value={apiUrl} onChange={e => setApiUrl(e.target.value)}
-                  placeholder="https://data-scrapper-n7ua.onrender.com"
+                  placeholder="https://data-scrapper-5njd.onrender.com"
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-mono"
                 />
                 <p className="text-[11px] text-slate-400 mt-1.5">
-                  Default: <code className="text-emerald-400">https://data-scrapper-n7ua.onrender.com</code>
+                  Default: <code className="text-emerald-400">https://data-scrapper-5njd.onrender.com</code>
                 </p>
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button"
-                  onClick={() => { const d = "https://data-scrapper-n7ua.onrender.com"; setApiUrl(d); setApiBaseUrl(d); setShowSettings(false); refreshAll(); }}
+                  onClick={() => { const d = "https://data-scrapper-5njd.onrender.com"; setApiUrl(d); setApiBaseUrl(d); setShowSettings(false); refreshAll(); }}
                   className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-300 text-xs font-medium border border-slate-700 transition">
                   Reset Default
                 </button>

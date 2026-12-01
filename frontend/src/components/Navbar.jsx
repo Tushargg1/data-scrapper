@@ -175,11 +175,11 @@ export default function Navbar({
                   type="text"
                   value={apiUrl}
                   onChange={(e) => setApiUrl(e.target.value)}
-                  placeholder="https://data-scrapper-n7ua.onrender.com"
+                  placeholder="https://data-scrapper-5njd.onrender.com"
                   className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-mono"
                 />
                 <p className="text-[11px] text-slate-400 mt-1.5">
-                  Default Render Backend: <code className="text-emerald-400">https://data-scrapper-n7ua.onrender.com</code>
+                  Default Render Backend: <code className="text-emerald-400">https://data-scrapper-5njd.onrender.com</code>
                 </p>
               </div>
 
@@ -187,8 +187,8 @@ export default function Navbar({
                 <button
                   type="button"
                   onClick={() => {
-                    setApiUrl("https://data-scrapper-n7ua.onrender.com");
-                    setApiBaseUrl("https://data-scrapper-n7ua.onrender.com");
+                    setApiUrl("https://data-scrapper-5njd.onrender.com");
+                    setApiBaseUrl("https://data-scrapper-5njd.onrender.com");
                     setShowSettings(false);
                     onRefresh();
                   }}
