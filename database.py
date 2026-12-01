@@ -1435,7 +1435,7 @@ def get_delivery_history(limit: int = 1000) -> list:
                 b.phone as business_phone,
                 b.niche
             FROM sent_history sh
-            LEFT JOIN users u ON sh.user_code = u.user_code
+            LEFT JOIN api_users u ON sh.user_code = u.user_code
             LEFT JOIN businesses b ON sh.business_id = b.id
             ORDER BY sh.sent_at DESC
             LIMIT ?
