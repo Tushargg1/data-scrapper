@@ -222,11 +222,15 @@ export default function App() {
           <a
             href="https://console.aiven.io/account/a5d5eec48744/project/groomitindia/services/data-extractor/overview"
             target="_blank" rel="noopener noreferrer"
+            title="Aiven MySQL — Login with Groomit mail"
             className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 hover:border-slate-600 transition text-xs text-slate-400 hover:text-slate-300"
           >
             <span className={`w-2 h-2 rounded-full shrink-0 ${dbEngine === "mysql" ? "bg-emerald-400 animate-pulse" : "bg-rose-500 animate-pulse"}`} />
-            <span>DB: <strong className={dbEngine === "mysql" ? "text-emerald-400" : "text-rose-400"}>{dbEngine.toUpperCase()}</strong></span>
-            <ExternalLink className="w-3 h-3 ml-auto" />
+            <div className="min-w-0 leading-tight">
+              <div>DB: <strong className={dbEngine === "mysql" ? "text-emerald-400" : "text-rose-400"}>{dbEngine.toUpperCase()}</strong></div>
+              <div className="text-[10px] text-slate-500 truncate">Aiven (Groomit mail)</div>
+            </div>
+            <ExternalLink className="w-3 h-3 ml-auto shrink-0" />
           </a>
         </div>
 
